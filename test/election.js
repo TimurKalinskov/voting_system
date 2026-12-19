@@ -1,89 +1,74 @@
-var Election = artifacts.require("./Election.sol");
+const assert = require("node:assert/strict");
+const Election = artifacts.require("Election");
 
-contract("Election", function(accounts) {
-  var electionInstance;
+contract("Election", function (accounts) {
+  const choices = ["Candidate 1", "Candidate 2", "Protest Vote", "Unsure"];
+  let election;
 
-  it("initializes with two candidates", function() {
-    return Election.deployed().then(function(instance) {
-      return instance.candidatesCount();
-    }).then(function(count) {
-      assert.equal(count, 2);
-    });
+  beforeEach(async function () {
+    election = await Election.new();
   });
 
-  it("it initializes the candidates with the correct values", function() {
-    return Election.deployed().then(function(instance) {
-      electionInstance = instance;
-      return electionInstance.candidates(1);
-    }).then(function(candidate) {
-      assert.equal(candidate[0], 1, "contains the correct id");
-      assert.equal(candidate[1], "Candidate 1", "contains the correct name");
-      assert.equal(candidate[2], 0, "contains the correct votes count");
-      return electionInstance.candidates(2);
-    }).then(function(candidate) {
-      assert.equal(candidate[0], 2, "contains the correct id");
-      assert.equal(candidate[1], "Candidate 2", "contains the correct name");
-      assert.equal(candidate[2], 0, "contains the correct votes count");
-    });
+  async function tallies() {
+    return Promise.all(choices.map(async (_, index) => {
+      const candidate = await election.candidates(index + 1);
+      return candidate[2].toNumber();
+    }));
+  }
+
+  it("initializes with four ballot choices", async function () {
+    const count = await election.candidatesCount();
+    assert.equal(count.toNumber(), choices.length);
   });
 
-  it("allows a voter to cast a vote", function() {
-    return Election.deployed().then(function(instance) {
-      electionInstance = instance;
-      candidateId = 1;
-      return electionInstance.vote(candidateId, { from: accounts[0] });
-    }).then(function(receipt) {
-      assert.equal(receipt.logs.length, 1, "an event was triggered");
-      assert.equal(receipt.logs[0].event, "votedEvent", "the event type is correct");
-      assert.equal(receipt.logs[0].args._candidateId.toNumber(), candidateId, "the candidate id is correct");
-      return electionInstance.voters(accounts[0]);
-    }).then(function(voted) {
-      assert(voted, "the voter was marked as voted");
-      return electionInstance.candidates(candidateId);
-    }).then(function(candidate) {
-      var voteCount = candidate[2];
-      assert.equal(voteCount, 1, "increments the candidate's vote count");
-    })
+  it("assigns the correct ID, label and zero votes to every choice", async function () {
+    for (const [index, name] of choices.entries()) {
+      const id = index + 1;
+      const candidate = await election.candidates(id);
+      assert.equal(candidate[0].toNumber(), id);
+      assert.equal(candidate[1], name);
+      assert.equal(candidate[2].toNumber(), 0);
+    }
   });
 
-  it("throws an exception for invalid candiates", function() {
-    return Election.deployed().then(function(instance) {
-      electionInstance = instance;
-      return electionInstance.vote(99, { from: accounts[1] })
-    }).then(assert.fail).catch(function(error) {
-      assert(error.message.indexOf('revert') >= 0, "error message must contain revert");
-      return electionInstance.candidates(1);
-    }).then(function(candidate1) {
-      var voteCount = candidate1[2];
-      assert.equal(voteCount, 1, "candidate 1 did not receive any votes");
-      return electionInstance.candidates(2);
-    }).then(function(candidate2) {
-      var voteCount = candidate2[2];
-      assert.equal(voteCount, 0, "candidate 2 did not receive any votes");
-    });
+  it("records each valid vote and emits the chosen ID", async function () {
+    const expected = choices.map(() => 0);
+    for (const index of choices.keys()) {
+      const id = index + 1;
+      const voter = accounts[index];
+      const receipt = await election.vote(id, { from: voter });
+
+      assert.equal(receipt.logs.length, 1);
+      assert.equal(receipt.logs[0].event, "votedEvent");
+      assert.equal(receipt.logs[0].args._candidateId.toNumber(), id);
+      assert.equal(await election.voters(voter), true);
+      expected[index]++;
+      assert.deepEqual(await tallies(), expected);
+    }
   });
 
-  it("throws an exception for double voting", function() {
-    return Election.deployed().then(function(instance) {
-      electionInstance = instance;
-      candidateId = 2;
-      electionInstance.vote(candidateId, { from: accounts[1] });
-      return electionInstance.candidates(candidateId);
-    }).then(function(candidate) {
-      var voteCount = candidate[2];
-      assert.equal(voteCount, 1, "accepts first vote");
-      // Try to vote again
-      return electionInstance.vote(candidateId, { from: accounts[1] });
-    }).then(assert.fail).catch(function(error) {
-      assert(error.message.indexOf('revert') >= 0, "error message must contain revert");
-      return electionInstance.candidates(1);
-    }).then(function(candidate1) {
-      var voteCount = candidate1[2];
-      assert.equal(voteCount, 1, "candidate 1 did not receive any votes");
-      return electionInstance.candidates(2);
-    }).then(function(candidate2) {
-      var voteCount = candidate2[2];
-      assert.equal(voteCount, 1, "candidate 2 did not receive any votes");
-    });
+  it("rejects invalid IDs without using up the sender's vote", async function () {
+    const voter = accounts[0];
+    for (const id of [0, choices.length + 1, 99]) {
+      await assert.rejects(election.vote(id, { from: voter }), /\brevert\b/i);
+      assert.equal(await election.voters(voter), false);
+      assert.deepEqual(await tallies(), [0, 0, 0, 0]);
+    }
+
+    await election.vote(4, { from: voter });
+    assert.deepEqual(await tallies(), [0, 0, 0, 1]);
+  });
+
+  it("rejects double voting even when the sender changes choices", async function () {
+    const voter = accounts[0];
+    await election.vote(2, { from: voter });
+    assert.equal(await election.voters(voter), true);
+    assert.deepEqual(await tallies(), [0, 1, 0, 0]);
+
+    for (const id of [2, 3]) {
+      await assert.rejects(election.vote(id, { from: voter }), /\brevert\b/i);
+      assert.equal(await election.voters(voter), true);
+      assert.deepEqual(await tallies(), [0, 1, 0, 0]);
+    }
   });
 });
