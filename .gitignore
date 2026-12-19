@@ -1,0 +1,31 @@
+# Local configuration and signing material
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.keystore
+keystore/
+mnemonic*
+secrets*
+send_moneta.js
+
+# Local chains, artifacts and dependencies
+node_modules/
+build/
+.cache/
+.ganache/
+ganache-db/
+coverage/
+*.log
+
+# Editor state and local exports
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.7z
+*.zip
+*.docx
+cmd
