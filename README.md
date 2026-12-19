@@ -77,16 +77,33 @@ The page loads Web3 1.3.3 and `@truffle/contract` 4.3.5 from CDNs. The npm depen
 
 ## Test results and project status
 
-Run `npx truffle@5.11.5 test --network development` on an isolated local chain. The inherited `npm test` script is a placeholder.
+**5 passing, 0 failing** in the [contract suite](test/election.js) with Truffle 5.11.5, Ganache 7.9.1 and Solidity 0.4.20.
 
-| Check | Result |
+Start the disposable Ganache network described above with at least four funded test accounts. From the repository root, run Truffle directly. The inherited `npm test` script is a placeholder.
+
+```sh
+npx truffle@5.11.5 test --network development
+```
+
+Each test deploys its own `Election` instance. You can run any check independently, without a previous test casting a vote or setting up a particular tally.
+
+| Test | What it verifies |
 | --- | --- |
-| Solidity build | Compiled with 0.4.20. The migration tracker emits warnings about implicit visibility. |
-| [Original suite](test/election.js) | Three tests passed and two failed in an isolated Ganache run with Truffle 5.11.5. One assertion still expects two choices. The repeat-vote test starts the first vote without awaiting its result. |
-| Independent contract check | On a fresh instance, options 3 and 4 incremented correctly and emitted their IDs. An already-used address and IDs 0 and 5 reverted. |
-| Browser interaction | The contract was tested independently. The complete wallet and event refresh flow still needs a browser compatibility pass. |
+| Ballot size | The constructor creates four choices, including Protest Vote and Unsure. |
+| Initial state | Each choice has the expected one-based ID, label and zero votes. |
+| Valid votes | Four different accounts select the four choices in turn. Each transaction emits one `votedEvent` with the selected ID, marks the sender and increments only the chosen tally. |
+| Invalid IDs | IDs 0, 5 and 99 revert. All counters stay at zero and the same sender can still cast a valid vote. |
+| Repeat votes | The test waits for the first vote to finish. A second vote for either the same choice or a different one reverts, leaving the first vote intact. |
 
-The most useful next changes are to update the two-choice expectation, wait for the first transaction in the repeat-vote test, isolate each test deployment and unify the wallet and event APIs. The original source and tests are preserved here so the behavior can be reproduced.
+To rerun just the ballot-size and double-voting checks, use the test name filter.
+
+```sh
+npx truffle@5.11.5 test --network development --grep "initializes with four|rejects double voting"
+```
+
+The earlier two failures came from a stale two-choice expectation and a read that raced the first vote. The updated tests await each transaction and check for a revert only on the operation expected to fail. The Solidity voting logic is unchanged.
+
+The migration tracker still produces compiler warnings about implicit visibility. The contract tests do not exercise wallet selection or the browser's event-driven refresh, which still need a separate compatibility check.
 
 ## Origin
 
